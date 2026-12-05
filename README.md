@@ -1,6 +1,6 @@
 # API de Extração de Eventos para Agendas Virtuais
 
-Microsserviço em Python/FastAPI que recebe textos em linguagem natural via API REST, extrai dados de eventos utilizando um LLM local (Qwen3.5,) retorna o resultado em formato textual no corpo da resposta e possui opção de baixar a reposta em arquivos .csv ou .json.
+API REST modular em Python/FastAPI que recebe textos em linguagem natural via API REST, extrai dados de eventos utilizando um LLM local (Qwen3.5,) retorna o resultado em formato textual no corpo da resposta e possui opção de baixar a reposta em arquivos .csv ou .json. A aplicação converte datas relativas (como "amanhã" ou "sábado") em datas exatas com base no contexto temporal atual, padroniza horários e durações. 
 Esta app foi projetada para ser executada em um container Docker e receber as entradas como requisições HTTP.
 
 **Problema resolvido:** Obtenção de informações de um texto para serem inseridas diretamente em uma agenda virtual.
@@ -37,7 +37,7 @@ POST /events
 ```
 
 ### Estrutura do Projeto
-
+```text
 event-extractor/
 ├── .env                    
 ├── .env.example            
@@ -61,7 +61,7 @@ event-extractor/
     ├── __init__.py
     ├── test_client.py      
     └── test_gateway.py     
-
+```
 
 ### Tratamento de Situações Previsíveis
 
@@ -80,7 +80,8 @@ event-extractor/
 
 ## 2. Limites do Projeto
 
-* **Datas relativas:** Expressões como *"amanhã às 14h"* ou *"próxima sexta"* são mantidas conforme interpretadas pelo LLM, sem conversão automática para formato ISO-8601 com fuso horário..
+* **Expressões temporais ambíguas:** Embora a data atual e o dia da semana sejam injetados no prompt, textos muito vagos (como *"em breve"* ou *"no final do próximo mês"* sem dia definido) dependem da interpretação do LLM e podem retornar campos de data vazios se não houver data válida.
+* **Horários sem marcador de minuto fora do padrão:** A regex de normalização aceita formatos como `14:30`, `14:30:00`, `14h30`, `14H30` e `9h`. Formatos em 12 horas com `AM`/`PM` dependem da conversão prévia do LLM para 24h (`HH:MM`).
 * **Processamento síncrono:** Cada chamada aguarda a conclusão da inferência do LLM dentro do limite definido em `LLM_TIMEOUT`; não há fila assíncrona nem banco de dados relacional.
 * **Certificado SSL autogerado:** Por padrão, `LLM_VERIFY_SSL=false` desabilita a verificação SSL para compatibilidade com o servidor interno. Esse modo não deve ser utilizado em redes públicas sem certificado válido.
 * **Persistência em container:** Na plataforma de deploy, arquivos gravados em `data/` dentro do container são apagados ao parar a instância. Para retenção permanente sem alterar código, configure `OUTPUT_DIR=/persistent/data`.
@@ -101,13 +102,18 @@ event-extractor/
 ### 1. Clonar e preparar o ambiente virtual
 
 
+```bash
+# 1. Clone o repositório e acesse a pasta
 git clone [https://github.com/SEU_USUARIO/event-extractor.git](https://github.com/SEU_USUARIO/event-extractor.git)
 cd event-extractor
 
+# 2. Crie e ative o ambiente virtual
 python3 -m venv venv
 source venv/bin/activate
 
+# 3. Instale as dependências da aplicação e dos testes
 pip install -r requirements.txt
+```
 
 
 ### 2. Configurar variáveis de ambiente
@@ -119,47 +125,53 @@ cp .env.example .env
 
 
 Conteúdo padrão do `.env`:
-
+```env
 LLM_URL=https://seu-servidor-interno:9001
 LLM_MODEL=nome-do-modelo-do-servidor
 LLM_API_KEY=credencial-de-acesso
 LLM_TIMEOUT=250
 OUTPUT_DIR=data
 LLM_VERIFY_SSL=false
+APP_TIMEZONE=America/Sao_Paulo
+DEFAULT_EVENT_DURATION_MINUTES=60
+```
 
 > **Observação sobre `LLM_API_KEY`:** Caso o servidor interno não exija autenticação via Bearer token, ele ignora o cabeçalho `Authorization`; basta informar um valor local no `.env` (ex.: `teste-local-token`) para satisfazer a validação obrigatória de credencial.
 
 ### 3. Executar a API localmente
 
-uvicorn src.app:app --host 0.0.0.0 --port 8080 --reload
-
-
+Etapa opcional. Para rodar a API localmente e realizar testes antes de enviar ao servidor web. 
 A documentação interativa (Swagger UI) ficará disponível em: `http://localhost:8080/docs`.
+Com o ambiente virtual ativado e o `.env` preenchido:
+
+```bash
+source venv/bin/activate
+uvicorn src.app:app --host 0.0.0.0 --port 8080 --reload
+```
+
+* **API:** `http://localhost:8080`
+* **Documentação interativa (Swagger UI):** `http://localhost:8080/docs`
+
 
 ---
 
 ## 4. Execução
 
-### Execução Local (Desenvolvimento)
-
-Com o ambiente virtual ativado e o `.env` preenchido:
-
-source venv/bin/activate
-uvicorn src.app:app --host 0.0.0.0 --port 8080 --reload
-
-
-* **API:** `http://localhost:8080`
-* **Documentação interativa (Swagger UI):** `http://localhost:8080/docs`
-
 ### Execução via Docker e Exportação `.tar`
 
+```bash
+# 1. Atualiza a imagem base e constrói sem cache
 docker pull python:3.12-alpine
+docker build --no-cache -t event-extractor:v3.2.0 .
+
+# 2. Exporta a imagem para upload na plataforma web
 docker build -t seunomedeusuario:latest .
 docker save --output seunomedeusuario.tar seunomedeusuario:latest
+```
 
-Para validar o container localmente antes do upload:
+Para validar o container localmente antes do upload, pode-se realizar o seguinte teste:
 
-
+```bash
 docker run -d \
   --name event-extractor-local \
   -p 8080:8080 \
@@ -169,7 +181,7 @@ docker run -d \
 
 curl -X GET http://localhost:8080/health
 docker rm -f event-extractor-local
-
+```
 
 ### Deploy na Plataforma Web
 
@@ -180,12 +192,16 @@ Na interface web (**Enviar Containers**), informe:
 * **Portas internas:** `8080`
 
 * **Variáveis de ambiente:**
+```env
 LLM_URL=https://seu-servidor-interno:9001
 LLM_MODEL=nome-do-modelo-do-servidor
 LLM_API_KEY=credencial-de-acesso
 LLM_TIMEOUT=250
 OUTPUT_DIR=data
 LLM_VERIFY_SSL=false
+APP_TIMEZONE=America/Sao_Paulo
+DEFAULT_EVENT_DURATION_MINUTES=60
+```
 
 ---
 
@@ -195,7 +211,12 @@ Nos exemplos abaixo, substitua `localhost:8080` pelo endereço e porta pública 
 
 ### 1. Verificar sTATUS de conexão com o LLM (`GET /health`)
 
-curl -X GET http://localhost:8080/health
+Alterar a *URL* e a *porta* de *[http://endereço-servidor.azure.com:porta]* para a fornecida pelo servidor. 
+
+
+```bash
+curl -X GET http://endereço-servidor.azure.com:porta/health
+```
 
 **Saída (`HTTP 200`):**
 
@@ -214,64 +235,84 @@ curl -X GET http://localhost:8080/health
 
 ### 2. Extrair evento — modo padrão (`POST /events`, retorna apenas os dados JSON)
 
-Por padrão, `output_format` é `"csv"` e `download` é `false`. O arquivo é salvo automaticamente em `data/` (nome informado no cabeçalho `X-File-Saved`) e o corpo devolve apenas os dados do evento:
+Por padrão, `output_format` é `"csv"` e `download` é `false`. O arquivo é salvo automaticamente em `data/` (nome informado no cabeçalho `X-File-Saved`) e o corpo devolve apenas os dados do evento.
+Alterar a *URL* e a *porta* de *[http://endereço-servidor.azure.com:porta]* para a fornecida pelo servidor. 
 
-
-curl -i -X POST http://localhost:8080/events \
+```bash
+ curl -X 'POST' 'http://endereço-servidor.azure.com:porta/events' \
   -H "Content-Type: application/json" \
   -d '{
-    "text": "Reunião urgente de revisão da arquitetura da API amanhã, 27/11 às 14h30, no Laboratório 3 para revisão da arquitetura da API."
+    "text": "Reunião urgente de revisão da arquitetura da API, 27/11 às 14h30, no Laboratório 3 para revisão da arquitetura da API."
   }'
+```
 
 
 **Saída (`HTTP 200`):**
 
+```http
 HTTP/1.1 200 OK
 content-type: application/json
 x-file-saved: evento_20261126_164510_312.csv
-{
-  "titulo": "Revisão da Arquitetura da API",
-  "data_hora": "27/11 às 14h30",
-  "local": "Laboratório 3",
-  "descricao": "revisão da arquitetura da API.",
-  "prioridade": "alta"
-}
-
+x-events-count: 1
+```
+```json
+[
+  {
+    "titulo": "Revisão da Arquitetura da API",
+    "data_inicio": "2026-11-27",
+    "hora_inicio": "14:30",
+    "data_fim": "2026-11-05",
+    "hora_fim": "15:30",
+    "dia_inteiro": false,
+    "local": "Laboratório 3",
+    "descricao": "revisão da arquitetura da API.",
+    "prioridade": "alta"
+  }
+]
+```
 
 **Conteúdo do arquivo salvo em `data/evento_20261126_164510_312.csv`:**
-titulo,data_hora,local,descricao,prioridade
-Revisão da Arquitetura da API,27/11 às 14h30,Laboratório 3,Reunião urgente de revisão da arquitetura da API.,alta
+```csv
+Subject,Start Date,Start Time,End Date,End Time,All Day Event,Description,Location
+Revisão da Arquitetura da API,2026-11-27,14h30,2026-11-27,15h30,False,Laboratório 3,[Prioridade: Alta] revisão da arquitetura da API.
+```
 
+### 3. Solicitar download imediato opcional (`download: true`)
 
-### 3. Extrair evento com download imediato opcional (`download: true`)
+Alterar a *URL* e a *porta* de *[http://endereço-servidor.azure.com:porta]* para a fornecida pelo servidor. 
 
-curl -X POST http://localhost:8080/events \
+```bash
+curl -X POST http://endereço-servidor.azure.com:porta/events \
   -H "Content-Type: application/json" \
   -d '{
-    "text": "Café com a equipe na terça às 10h na copa.",
-    "output_format": "json",
+    "text": "Deploy da release na sexta às 18h pelo Google Meet, prioridade alta.",
+    "output_format": "csv",
     "download": true
   }' \
   -O -J
+```
 
 O servidor salva `evento_YYYYMMDD_HHMMSS_mmm.json` em `data/` e inicia imediatamente o download do arquivo no cliente.
 
 
 ### 4. Listar e baixar arquivos salvos posteriormente
 
+Alterar a *URL* e a *porta* de *[http://endereço-servidor.azure.com:porta]* para a fornecida pelo servidor. Para baixar um arquivo específico, alterar [nome-do-arquivo] pelo nome desejado.
+
+
+```bash
 # Lista arquivos CSV e JSON disponíveis na pasta de saída
-curl -X GET http://localhost:8080/files
+curl -X GET http://endereço-servidor.azure.com:porta/files
 
 # Baixa um arquivo específico pelo nome
-curl -O http://localhost:8080/files/evento_20261126_164510_312.csv
-
+curl -O http://endereço-servidor.azure.com:porta/files/nome-do-arquivo.csv
+```
 
 ### 5. Exemplos de saída em cenários de erro
 
+
 **Entrada vazia (`HTTP 422`):**
-curl -X POST http://localhost:8080/events \
-  -H "Content-Type: application/json" \
-  -d '{"text": "   "}'
+```json
 {
   "detail": [
     {
@@ -281,19 +322,21 @@ curl -X POST http://localhost:8080/events \
     }
   ]
 }
+```
 
-
-**Credencial rejeitada pelo servidor LLM (`HTTP 401`):**
+**Credencial inválida (`HTTP 401`):**
+```json
 {
   "detail": "Credencial inválida ou sem permissão para acessar o servidor LLM."
 }
-
+```
 
 **Timeout do LLM (`HTTP 504`):**
+```json
 {
   "detail": "O servidor LLM demorou muito para responder."
 }
-
+```
 
 ---
 ## 6. Execução dos Testes
@@ -302,17 +345,28 @@ curl -X POST http://localhost:8080/events \
 
 Para execução dos testes offline, o `venv` deve estar ativo. 
 
-**Para executar todos os testes**
+
+
+*Para executar todos os testes*
 pytest tests/ -v
 
 
-Saída esperada: **`22 passed`** (`16` em `tests/test_client.py` + `6` em `tests/test_gateway.py`).
+Saída esperada: **`28 passed`** (`19` em `tests/test_client.py` + `9` em `tests/test_gateway.py`).
 
-**Para executar cada suíte separadamente:**
 
-# Configuração, preparação de requisição, cliente HTTP mockado e parser
+
+*Para executar cada suíte separadamente:*
+```bash
+# Lógica local: configuração, prompt com data de referência, cliente mockado e parser padronizado
 pytest tests/test_client.py -v
 
-# Rotas FastAPI (/events), validação de entrada vazia, retorno de dados e download opcional
+# Gateway FastAPI: rotas, retorno padrão, download opcional, CSV Google Agenda e privacidade nos logs
 pytest tests/test_gateway.py -v
+```
 
+---
+## 7. Link para o vídeo
+
+Video do projeto:
+
+*https://youtu.be/jtQkVOTsbSU*

@@ -5,9 +5,11 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 from src.exceptions import ConfigurationError, MissingCredentialError
-
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -18,17 +20,22 @@ class AppConfig:
     llm_timeout: int
     output_dir: str
     verify_ssl: bool
+    timezone: str = "America/Sao_Paulo"
+    default_event_duration_minutes: int = 60
 
 
 def configure_logging() -> None:
-    """Configuração do log."""
+    """Configura logs em arquivo e console garantindo que a pasta logs/ exista."""
     os.makedirs("logs", exist_ok=True)
     root_logger = logging.getLogger()
     if not root_logger.handlers:
         logging.basicConfig(
-            filename="logs/client.log",
             level=logging.INFO,
             format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            handlers=[
+                logging.FileHandler("logs/client.log", encoding="utf-8"),
+                logging.StreamHandler(),
+            ],
         )
 
 
@@ -74,14 +81,42 @@ def load_config() -> AppConfig:
             "Configuração inválida: 'OUTPUT_DIR' não pode estar vazio."
         )
 
-    # Padrão 'false' para compatibilidade com o certificado SSL autogerado interno
     verify_ssl = (os.getenv("LLM_VERIFY_SSL") or "false").strip().lower() == "true"
 
-    return AppConfig(
+    timezone = (os.getenv("APP_TIMEZONE") or "America/Sao_Paulo").strip()
+    try:
+        ZoneInfo(timezone)
+    except ZoneInfoNotFoundError:
+        raise ConfigurationError(
+            f"Configuração inválida: fuso horário '{timezone}' não reconhecido em 'APP_TIMEZONE'."
+        )
+
+    raw_duration = (os.getenv("DEFAULT_EVENT_DURATION_MINUTES") or "60").strip()
+    try:
+        default_duration = int(raw_duration)
+        if default_duration <= 0:
+            raise ValueError
+    except ValueError:
+        raise ConfigurationError(
+            "Configuração inválida: 'DEFAULT_EVENT_DURATION_MINUTES' deve ser inteiro maior que zero."
+        )
+
+    config = AppConfig(
         llm_url=raw_url.rstrip("/"),
         llm_model=llm_model,
         llm_api_key=llm_api_key,
         llm_timeout=llm_timeout,
         output_dir=output_dir,
         verify_ssl=verify_ssl,
+        timezone=timezone,
+        default_event_duration_minutes=default_duration,
     )
+
+    logger.info(
+        "Configuração carregada | modelo=%s | timeout=%ss | output_dir=%s | verify_ssl=%s",
+        config.llm_model,
+        config.llm_timeout,
+        config.output_dir,
+        config.verify_ssl,
+    )
+    return config

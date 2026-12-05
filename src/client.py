@@ -1,4 +1,5 @@
 import logging
+import time
 import requests
 import urllib3
 from urllib3.exceptions import InsecureRequestWarning
@@ -24,13 +25,14 @@ class LLMClient:
 
     def invoke(self, request_spec: ModelRequestSpec) -> dict:
         """Chamada HTTP POST ao modelo LLM."""
+        prompt_chars = len(request_spec.payload.get("prompt", ""))
         logger.info(
-            "Chamando LLM | modelo=%s | url=%s | preview='%s'",
+            "Chamando LLM | modelo=%s | endpoint=/api/generate | prompt_chars=%d",
             self.config.llm_model,
-            request_spec.url,
-            request_spec.sanitized_preview,
+            prompt_chars,
         )
 
+        start_time = time.monotonic()
         try:
             response = requests.post(
                 request_spec.url,
@@ -43,7 +45,7 @@ class LLMClient:
             logger.error("Timeout (%ss) aguardando resposta do LLM.", request_spec.timeout)
             raise LLMTimeoutError("O servidor LLM demorou muito para responder.")
         except requests.exceptions.ConnectionError:
-            logger.error("Falha de comunicação ao conectar em %s.", self.config.llm_url)
+            logger.error("Falha de comunicação ao conectar ao servidor LLM.")
             raise CommunicationError(
                 "Falha de comunicação com o servidor LLM interno. Verifique a conectividade."
             )
@@ -61,7 +63,12 @@ class LLMClient:
                 "O servidor LLM retornou uma resposta em formato inesperado (não JSON)."
             )
 
-        logger.info("Resposta HTTP %s recebida do servidor LLM.", response.status_code)
+        elapsed_ms = int((time.monotonic() - start_time) * 1000)
+        logger.info(
+            "Resposta HTTP %s recebida do servidor LLM em %dms.",
+            response.status_code,
+            elapsed_ms,
+        )
         return body
 
     def _handle_http_status(self, response: requests.Response) -> None:

@@ -78,6 +78,12 @@ def process_event(payload: EventRequest):
     6. Apresentação do resultado (apenas dados JSON por padrão ou download opcional)
     """
     try:
+        logger.info(
+            "Requisição recebida em /events | formato=%s | download=%s | input_chars=%d",
+            payload.output_format,
+            payload.download,
+            len(payload.text),
+        )
         config = load_config()
         request_spec = build_generate_request(payload.text, config)
         raw_response = LLMClient(config).invoke(request_spec)

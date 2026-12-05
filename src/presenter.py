@@ -1,12 +1,54 @@
 import csv
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 from fastapi.responses import FileResponse, JSONResponse
 
-from src.response_parser import EXPECTED_FIELDS
+logger = logging.getLogger(__name__)
+
+GOOGLE_CALENDAR_CSV_FIELDS = [
+    "Subject",
+    "Start Date",
+    "Start Time",
+    "End Date",
+    "End Time",
+    "All Day Event",
+    "Description",
+    "Location",
+]
 
 
+def _iso_to_google_date(iso_date: str) -> str:
+    """Converte YYYY-MM-DD para MM/DD/YYYY (formato oficial do importador CSV do Google Agenda)."""
+    if not iso_date:
+        return ""
+    try:
+        return datetime.strptime(iso_date, "%Y-%m-%d").strftime("%m/%d/%Y")
+    except ValueError:
+        return iso_date
+
+
+def _to_google_calendar_row(event: dict) -> dict:
+    """Mapeia um evento padronizado para o esquema oficial de importação CSV do Google Agenda."""
+    prioridade = event.get("prioridade", "média").capitalize()
+    descricao = event.get("descricao", "").strip()
+    description_with_priority = (
+        f"[Prioridade: {prioridade}] {descricao}".strip()
+        if descricao
+        else f"[Prioridade: {prioridade}]"
+    )
+
+    return {
+        "Subject": event.get("titulo", ""),
+        "Start Date": _iso_to_google_date(event.get("data_inicio", "")),
+        "Start Time": "" if event.get("dia_inteiro") else event.get("hora_inicio", ""),
+        "End Date": _iso_to_google_date(event.get("data_fim", "")),
+        "End Time": "" if event.get("dia_inteiro") else event.get("hora_fim", ""),
+        "All Day Event": "True" if event.get("dia_inteiro") else "False",
+        "Description": description_with_priority,
+        "Location": event.get("local", ""),
+    }
 class ResultPresenter:
     ALLOWED_EXTENSIONS = {".csv", ".json"}
 
@@ -23,18 +65,25 @@ class ResultPresenter:
         filepath = self.output_dir / f"evento_{timestamp}.{output_format}"
 
         if output_format == "csv":
+            rows = [_to_google_calendar_row(event) for event in event_data]
             with open(filepath, mode="w", encoding="utf-8", newline="") as csv_file:
                 writer = csv.DictWriter(
                     csv_file,
-                    fieldnames=list(EXPECTED_FIELDS),
+                    fieldnames=GOOGLE_CALENDAR_CSV_FIELDS,
                     extrasaction="ignore",
                 )
                 writer.writeheader()
-                writer.writerow(event_data)
+                writer.writerows(rows)
         else:
             with open(filepath, mode="w", encoding="utf-8") as json_file:
                 json.dump(event_data, json_file, ensure_ascii=False, indent=4)
 
+        logger.info(
+            "Arquivo de evento salvo | arquivo=%s | formato=%s | eventos=%d",
+            filepath.name,
+            output_format,
+            len(event_data),
+        )
         return filepath
 
     def build_data_response(self, event_data: dict, filepath: Path) -> JSONResponse:
@@ -43,7 +92,8 @@ class ResultPresenter:
             content=event_data,
             headers={
                 "X-File-Saved": filepath.name,
-                "Access-Control-Expose-Headers": "X-File-Saved",
+                "X-Events-Count": str(len(event_data)),
+                "Access-Control-Expose-Headers": "X-File-Saved, X-Events-Count",
             },
         )
 
@@ -93,6 +143,7 @@ class ResultPresenter:
             target_file.parent != base_dir
             or target_file.suffix.lower() not in self.ALLOWED_EXTENSIONS
         ):
+            logger.warning("Tentativa de acesso a nome de arquivo inválido bloqueada.")
             return None
 
         return target_file

@@ -31,7 +31,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Event Extractor API",
-    version="2.0.0",
+    version="3.0.0",
     description="API modular para extração de eventos via LLM interno com download imediato em CSV/JSON.",
     lifespan=lifespan,
 )
